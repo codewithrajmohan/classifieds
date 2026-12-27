@@ -4,6 +4,7 @@ services:
   - type: web
     name: classifieds
     runtime: docker
+    region: singapore # cannot be changed after the service is created
     plan: starter
     healthCheckPath: /healthz
     disk:
