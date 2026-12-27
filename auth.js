@@ -47,7 +47,7 @@ export function loadUser(req, res, next) {
   const token = readToken(req);
   req.user = token
     ? get(
-        `SELECT u.id, u.name, u.email, u.is_admin,
+        `SELECT u.id, u.name, u.email, u.is_admin, u.verified_at,
            (SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
             WHERE m.read_at IS NULL AND m.sender_id != u.id AND u.id IN (c.starter_id, c.owner_id)) AS unread
          FROM sessions s JOIN users u ON u.id = s.user_id
@@ -73,6 +73,9 @@ export function requireUser(req, res, next) {
   }
   res.redirect(`/login?next=${encodeURIComponent(back)}`);
 }
+
+/** Use after requireUser. */
+export const requireVerified = (req, res, next) => (req.user.verified_at ? next() : res.redirect(303, '/confirm-email'));
 
 export function requireAdmin(req, res, next) {
   if (req.user?.is_admin) return next();

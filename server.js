@@ -3,7 +3,8 @@ import { pathToFileURL } from 'node:url';
 import express from 'express';
 import multer from 'multer';
 import * as auth from './auth.js';
-import { CATEGORIES, config } from './config.js';
+import { dropLinks, findLink, sendLink, useLink } from './account-emails.js';
+import { CATEGORIES, config, mailProblems } from './config.js';
 import { all, get, run, transaction, uploadDir } from './db.js';
 import * as posts from './posts.js';
 import * as views from './views.js';
@@ -32,7 +33,7 @@ app.use(express.static(path.join(import.meta.dirname, 'public'), { index: false,
 app.use((req, res, next) => (res.set('Cache-Control', 'private, no-cache'), next()));
 app.use(auth.sameOrigin, express.urlencoded({ extended: false, limit: '50kb' }), auth.loadUser);
 
-const { requireUser, requireAdmin, rateLimit } = auth;
+const { requireUser, requireVerified, requireAdmin, rateLimit } = auth;
 
 // ---- Browse -------------------------------------------------------------
 app.get('/', (req, res) => {
@@ -49,13 +50,15 @@ for (const mode of ['login', 'register'])
     page(req, res, mode === 'login' ? 'Log in' : 'Sign up', views.authForm({ mode, next }));
   });
 
+const isEmail = (s) => s.length <= 200 && /^[^\s@<>,;:"()]+@[^\s@<>,;:"()]+\.[^\s@<>,;:"()]+$/.test(s);
+
 app.post('/register', rateLimit(20, 60), async (req, res) => {
   const next = auth.safeNext(req.query.next);
   const values = { name: str(req.body?.name), email: str(req.body?.email).toLowerCase() };
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   let error;
   if (values.name.length < 2 || values.name.length > 40) error = 'Use a display name of 2 to 40 characters.';
-  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email) || values.email.length > 200) error = 'Enter a valid email address.';
+  else if (!isEmail(values.email)) error = 'Enter a valid email address.';
   else if (password.length < 8 || password.length > 200) error = 'Use a password of at least 8 characters.';
   if (!error) {
     const hash = await auth.hashPassword(password);
@@ -64,8 +67,10 @@ app.post('/register', rateLimit(20, 60), async (req, res) => {
       values.name, values.email, hash, Date.now(),
     );
     if (added.changes) {
-      auth.startSession(req, res, Number(added.lastInsertRowid));
-      return res.redirect(303, next);
+      const id = Number(added.lastInsertRowid);
+      auth.startSession(req, res, id);
+      sendLink('verify', { id, email: values.email });
+      return res.redirect(303, '/confirm-email');
     }
     error = 'That email already has an account. Try logging in.';
   }
@@ -87,6 +92,75 @@ app.post('/login', rateLimit(15, 15), async (req, res) => {
 
 app.post('/logout', (req, res) => {
   auth.endSession(req, res);
+  res.redirect(303, '/');
+});
+
+// Emailed links open a page with a button instead of acting straight away,
+// because mail scanners open links and would use them up.
+app.get('/confirm-email', (req, res) => {
+  const { token } = req.query;
+  if (token !== undefined) return page(req, res, 'Confirm email', views.confirmLink({ token, account: findLink('verify', token), user: req.user }));
+  requireUser(req, res, () => (req.user.verified_at ? res.redirect('/') : page(req, res, 'Confirm your email', views.confirmPending({ user: req.user }))));
+});
+app.post('/confirm-email', (req, res) => {
+  const account = useLink('verify', req.body?.token);
+  if (!account) {
+    res.status(400);
+    return page(req, res, 'Confirm email', views.confirmLink({ user: req.user }));
+  }
+  run('UPDATE users SET verified_at = ? WHERE id = ?', Date.now(), account.id);
+  if (req.user?.id === account.id) req.user.verified_at = Date.now();
+  page(req, res, 'Email confirmed', views.confirmDone({ user: req.user }));
+});
+// Resends the link, optionally to a corrected address.
+app.post('/confirm-email/send', requireUser, rateLimit(10, 60), (req, res) => {
+  const { user } = req;
+  if (user.verified_at) return res.redirect(303, '/');
+  const email = str(req.body?.email).toLowerCase();
+  let error;
+  if (!isEmail(email)) error = 'Enter a valid email address.';
+  else if (email !== user.email.toLowerCase()) {
+    if (get('SELECT 1 FROM users WHERE email = ?', email)) error = 'That email already has an account.';
+    else {
+      run('UPDATE users SET email = ? WHERE id = ?', email, user.id);
+      dropLinks(user.id); // links sent to the old address must not confirm the new one
+      user.email = email;
+    }
+  }
+  if (!error && !sendLink('verify', user)) error = 'We just sent one. Please wait a minute before asking again.';
+  if (error) res.status(400);
+  page(req, res, 'Confirm your email', views.confirmPending({ user, error, email, sent: !error }));
+});
+
+app.get('/forgot-password', (req, res) => page(req, res, 'Forgot password', views.forgotPassword({})));
+app.post('/forgot-password', rateLimit(8, 15), (req, res) => {
+  const email = str(req.body?.email);
+  const user = get('SELECT id, email FROM users WHERE email = ?', email);
+  if (user) sendLink('reset', user);
+  // The same answer either way, so this can't be used to look up who has an account.
+  page(req, res, 'Check your email', views.forgotPassword({ sentTo: email }));
+});
+
+app.get('/reset-password', (req, res) => {
+  const { token } = req.query;
+  page(req, res, 'New password', views.resetPassword({ token, account: findLink('reset', token) }));
+});
+app.post('/reset-password', rateLimit(20, 15), async (req, res) => {
+  const { token, password } = req.body ?? {};
+  const account = findLink('reset', token);
+  const badPassword = typeof password !== 'string' || password.length < 8 || password.length > 200;
+  const hash = account && !badPassword && (await auth.hashPassword(password));
+  if (!hash || !useLink('reset', token)) {
+    res.status(400);
+    return page(req, res, 'New password', views.resetPassword({ token, account: hash ? undefined : account, error: 'Use a password of at least 8 characters.' }));
+  }
+  // Opening the emailed link also proves they own the address.
+  transaction(() => {
+    run('UPDATE users SET password = ?, verified_at = COALESCE(verified_at, ?) WHERE id = ?', hash, Date.now(), account.id);
+    run('DELETE FROM sessions WHERE user_id = ?', account.id);
+    dropLinks(account.id);
+  });
+  auth.startSession(req, res, account.id);
   res.redirect(303, '/');
 });
 
@@ -130,13 +204,13 @@ async function readPostForm(req, keptPhotos = 0) {
   return { ...form, photos, ok: !Object.keys(form.errors).length };
 }
 
-app.get('/post', requireUser, (req, res) => {
+app.get('/post', requireUser, requireVerified, (req, res) => {
   const last = get('SELECT location FROM posts WHERE user_id = ? ORDER BY id DESC LIMIT 1', req.user.id);
   const values = { type: req.query.type === 'want' ? 'want' : 'sell', title: str(req.query.title).slice(0, 100), location: last?.location };
   page(req, res, 'New post', views.postForm({ values }));
 });
 
-app.post('/post', requireUser, rateLimit(30, 60), upload, async (req, res) => {
+app.post('/post', requireUser, requireVerified, rateLimit(30, 60), upload, async (req, res) => {
   const form = await readPostForm(req);
   if (!form.ok) {
     res.status(400);
@@ -249,7 +323,7 @@ function addMessage(conversationId, senderId, body) {
   run('UPDATE conversations SET updated_at = ? WHERE id = ?', now, conversationId);
 }
 
-app.post('/posts/:id/contact', requireUser, messageLimit, findPost, (req, res) => {
+app.post('/posts/:id/contact', requireUser, requireVerified, messageLimit, findPost, (req, res) => {
   const { post, user } = req;
   if (post.user_id === user.id) throw fail(400, 'This is your own post.');
   if (post.status !== 'active') throw fail(400, 'This post is closed.');
@@ -305,5 +379,11 @@ app.use((err, req, res, next) => {
   page(req, res, 'Error', views.errorPage({ status, message: status === 500 ? 'Something went wrong on our side. Please try again.' : err.message }));
 });
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href)
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const problems = mailProblems();
+  if (problems.length) {
+    console.error(problems.join('\n'));
+    process.exit(1);
+  }
   app.listen(config.port, () => console.log(`${config.siteName} is running at http://localhost:${config.port}`));
+}

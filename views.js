@@ -74,6 +74,7 @@ export function layout({ user, title, body, path: here = '', q = '' }) {
     <a class="btn small" href="/post">${icon('plus')}Post</a>
   </nav>
 </div></header>
+${user && !user.verified_at && here !== '/confirm-email' && here !== '/confirm-email/send' && html`<div class="notice"><div class="wrap">Confirm your email to post and send messages. <a href="/confirm-email">Confirm email</a></div></div>`}
 <main id="main" class="wrap">${body}</main>
 <footer><div class="wrap">Meet in a public place, check the item before you pay, and never share one-time passwords.</div></footer>
 </body></html>`}`;
@@ -172,6 +173,8 @@ export function postPage({ post: p, photos, matches, user, saved, conversationId
           ? html`<p>This post is closed.</p>${conversationId && html`<a class="btn quiet" href="/messages/${conversationId}">Open conversation</a>`}`
           : html`${conversationId
               ? html`<a class="btn" href="/messages/${conversationId}">Continue conversation</a>`
+              : user && !user.verified_at
+                ? html`<a class="btn" href="/confirm-email">Confirm your email to message</a>`
               : user
                 ? html`<form method="post" action="/posts/${p.id}/contact" class="stack">
                     <label for="msg">Message ${p.user_name}</label>
@@ -240,8 +243,51 @@ export function authForm({ mode, values = {}, error, next }) {
   ${field('email', 'Email', html`<input id="email" type="email" name="email" value="${values.email}" required maxlength="200" autocomplete="email">`, {}, signup && 'Never shown to other people')}
   ${field('password', 'Password', html`<input id="password" type="password" name="password" required ${signup && html`minlength="8"`} maxlength="200" autocomplete="${signup ? 'new-password' : 'current-password'}">`, {}, signup && 'At least 8 characters')}
   <button class="btn">${signup ? 'Create account' : 'Log in'}</button>
+  ${!signup && html`<p><a href="/forgot-password">Forgot your password?</a></p>`}
   <p>${signup ? html`Already have an account? <a href="/login${n}">Log in</a>` : html`New here? <a href="/register${n}">Create an account</a>`}</p></form>`;
 }
+
+const emailInput = (value) => html`<input id="email" type="email" name="email" value="${value}" required maxlength="200" autocomplete="email">`;
+
+export const confirmPending = ({ user, error, email, sent }) => html`<form class="form narrow" method="post" action="/confirm-email/send">
+  <h1>Confirm your email</h1>
+  <p>${sent ? 'We sent a new link to' : 'We sent a link to'} <strong class="addr">${user.email}</strong>. Open it to start posting and messaging. If you can’t find it, check your spam folder.</p>
+  ${error && html`<p class="error box" role="alert">${error}</p>`}
+  ${field('email', 'Email', emailInput(email ?? user.email), {}, 'Wrong address? Correct it here')}
+  <button class="btn quiet">Send a new link</button></form>`;
+
+export const confirmLink = ({ token, account, user }) =>
+  account
+    ? html`<form class="form narrow" method="post" action="/confirm-email"><h1>Confirm your email</h1>
+      <p>Is <strong class="addr">${account.email}</strong> your address?</p>
+      <input type="hidden" name="token" value="${token}"><button class="btn">Confirm email</button></form>`
+    : user?.verified_at
+      ? confirmDone({ user })
+      : html`<div class="form narrow"><h1>This link has expired</h1><p>It may have been used already, or replaced by a newer one.</p>
+        <a class="btn" href="${user ? '/confirm-email' : '/login?next=/confirm-email'}">${user ? 'Get a new link' : 'Log in to continue'}</a></div>`;
+
+export const confirmDone = ({ user }) => html`<div class="form narrow"><h1>Your email is confirmed</h1>
+  <p>You can now post and send messages.</p>
+  ${user ? html`<a class="btn" href="/post">Create a post</a><a href="/">Browse posts</a>` : html`<a class="btn" href="/login">Log in</a>`}</div>`;
+
+export const forgotPassword = ({ sentTo }) =>
+  sentTo
+    ? html`<div class="form narrow"><h1>Check your email</h1>
+      <p>If <strong class="addr">${sentTo}</strong> has an account, a link to choose a new password is on its way. It works for 1 hour.</p>
+      <p>Nothing after a few minutes? Check your spam folder or <a href="/forgot-password">try again</a>.</p></div>`
+    : html`<form class="form narrow" method="post" action="/forgot-password"><h1>Forgot your password?</h1>
+      <p>Enter your email and we’ll send you a link to choose a new one.</p>
+      ${field('email', 'Email', emailInput(''), {})}<button class="btn">Send link</button><p><a href="/login">Back to log in</a></p></form>`;
+
+export const resetPassword = ({ token, account, error }) =>
+  account
+    ? html`<form class="form narrow" method="post" action="/reset-password"><h1>Choose a new password</h1>
+      <p>For <strong class="addr">${account.email}</strong>. This logs you out on all other devices.</p>
+      ${error && html`<p class="error box" role="alert">${error}</p>`}
+      <input type="hidden" name="token" value="${token}">
+      ${field('password', 'New password', html`<input id="password" type="password" name="password" required minlength="8" maxlength="200" autocomplete="new-password">`, {}, 'At least 8 characters')}
+      <button class="btn">Save password</button></form>`
+    : html`<div class="form narrow"><h1>This link has expired</h1><p>Reset links work once, for 1 hour.</p><a class="btn" href="/forgot-password">Get a new link</a></div>`;
 
 export const listPage = ({ title, sub, posts, empty }) => html`<div class="results-head"><h1>${title}</h1></div>
   ${sub && html`<p class="meta">${sub}</p>`}

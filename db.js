@@ -18,7 +18,15 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password TEXT NOT NULL,
   is_admin INTEGER NOT NULL DEFAULT 0,
+  verified_at INTEGER,
   created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS email_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('verify','reset')),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
@@ -84,6 +92,10 @@ CREATE TABLE IF NOT EXISTS reports (
   UNIQUE (post_id, user_id)
 );
 `);
+
+// Databases created before email confirmation existed.
+if (!db.prepare(`SELECT 1 FROM pragma_table_info('users') WHERE name = 'verified_at'`).get())
+  db.exec('ALTER TABLE users ADD COLUMN verified_at INTEGER');
 
 const cache = new Map();
 const stmt = (sql) => {

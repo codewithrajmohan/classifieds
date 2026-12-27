@@ -11,11 +11,25 @@ export const config = {
   // Set to 1 when running behind one reverse proxy (nginx, Render, Fly...),
   // so client IPs and HTTPS are detected correctly.
   trustProxy: Number(env.TRUST_PROXY) || 0,
+  // Used in emailed links. Must be the public address, e.g. https://example.com
+  siteUrl: (env.SITE_URL || `http://localhost:${Number(env.PORT) || 3000}`).replace(/\/+$/, ''),
+  // e.g. smtps://user:password@smtp.example.com:465 (percent-encode special characters)
+  smtpUrl: env.SMTP_URL || '',
+  mailFrom: env.MAIL_FROM || '',
   pageSize: 24,
   maxPhotos: 6,
   maxPhotoBytes: 12 * 1024 * 1024,
   sessionDays: 30,
 };
+
+/** Settings problems that would break account emails on a live site. */
+export function mailProblems() {
+  if (!env.SMTP_URL) return env.NODE_ENV === 'production' ? ['SMTP_URL is not set, so account emails cannot be sent.'] : [];
+  return [
+    !env.MAIL_FROM && 'MAIL_FROM is not set. Use an address your mail service lets you send from.',
+    !/^https?:\/\/[^/]+$/.test(config.siteUrl) || !env.SITE_URL ? 'SITE_URL must be your public address, such as https://example.com' : '',
+  ].filter(Boolean);
+}
 
 export const CATEGORIES = [
   ['vehicles', 'Vehicles', 'car'],

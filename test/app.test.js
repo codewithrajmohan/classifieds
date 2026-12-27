@@ -9,6 +9,10 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'classifieds-'));
 process.env.DATA_DIR = dir;
 const { app } = await import('../server.js');
 const { db, get, run } = await import('../db.js');
+const { mailer } = await import('../mail.js');
+const outbox = [];
+mailer.deliver = async (m) => outbox.push(m);
+const lastToken = () => /token=([a-f0-9]{64})/.exec(outbox.at(-1).text)[1];
 let server, base;
 before(() => new Promise((ok) => { server = app.listen(0, () => { base = `http://localhost:${server.address().port}`; ok(); }); }));
 after(() => { server.close(); server.closeAllConnections(); db.close(); fs.rmSync(dir, { recursive: true }); });
@@ -35,7 +39,8 @@ function client() {
 const signUp = async (name) => {
   const c = client();
   const r = await c.post('/register', { name, email: `${name}@example.com`, password: 'password1' });
-  assert.equal(r.status, 303);
+  assert.equal(r.to, '/confirm-email');
+  run('UPDATE users SET verified_at = 1 WHERE name = ?', name);
   return c;
 };
 const item = { type: 'sell', title: 'Red mountain bike', description: 'Barely used, stored indoors.', category: 'sports', price: '150.50', location: 'North' };
@@ -139,4 +144,56 @@ test('saving, reporting and admin removal', async () => {
   assert.equal((await ann.get(bike)).status, 404);
   assert.doesNotMatch((await cat.get('/admin')).text, /Looks stolen/);
   assert.match((await ben.get('/messages')).text, /Red mountain bike/);
+});
+
+test('email must be confirmed before posting or messaging', async () => {
+  const c = client();
+  await c.post('/register', { name: 'dee', email: 'typo@example.com', password: 'password1' });
+  assert.equal(outbox.at(-1).to, 'typo@example.com');
+  const typoToken = lastToken();
+  assert.equal((await c.get('/post')).to, '/confirm-email');
+  assert.equal((await c.form('/post', item)).to, '/confirm-email');
+  const want = `/posts/${get(`SELECT id FROM posts WHERE type = 'want'`).id}`;
+  assert.equal((await c.post(`${want}/contact`, { body: 'hi' })).to, '/confirm-email');
+
+  assert.equal((await c.post('/confirm-email/send', { email: 'typo@example.com' })).status, 400, 'resend cooldown');
+  assert.equal((await c.post('/confirm-email/send', { email: 'ann@example.com' })).status, 400, 'address in use');
+  assert.equal((await c.post('/confirm-email/send', { email: 'dee@example.com' })).status, 200);
+  assert.equal(outbox.at(-1).to, 'dee@example.com');
+  assert.equal((await c.post('/confirm-email', { token: typoToken })).status, 400, 'old address link is dead');
+
+  const token = lastToken();
+  await client().get(`/confirm-email?token=${token}`);
+  assert.equal((await c.get('/post')).to, '/confirm-email', 'opening the link alone does not confirm');
+  assert.equal((await client().post('/reset-password', { token, password: 'password9' })).status, 400, 'wrong kind of link');
+  assert.equal((await client().post('/confirm-email', { token })).status, 200);
+  assert.equal((await client().post('/confirm-email', { token })).status, 400, 'single use');
+  assert.equal((await c.get('/post')).status, 200);
+});
+
+test('password reset', async () => {
+  const sent = outbox.length;
+  const unknown = await client().post('/forgot-password', { email: 'nobody@example.com' });
+  assert.equal(outbox.length, sent);
+  const known = await client().post('/forgot-password', { email: 'ben@example.com' });
+  assert.equal(unknown.text.replace('nobody@', 'ben@'), known.text);
+  assert.equal(outbox.length, sent + 1);
+  assert.match(outbox.at(-1).text, /http:\/\/localhost:3000\/reset-password/);
+  await client().post('/forgot-password', { email: 'ben@example.com' });
+  assert.equal(outbox.length, sent + 1, 'cooldown');
+
+  const token = lastToken();
+  const c = client();
+  assert.match((await c.get(`/reset-password?token=${token}`)).text, /Choose a new password/);
+  assert.equal((await c.post('/reset-password', { token, password: 'short' })).status, 400);
+  assert.equal((await c.post('/reset-password', { token, password: 'brand new pass' })).to, '/');
+  assert.equal((await c.get('/my-posts')).status, 200);
+  assert.match((await ben.get('/my-posts')).to, /^\/login/, 'old sessions end');
+  assert.equal((await client().post('/reset-password', { token, password: 'another pass' })).status, 400, 'single use');
+  assert.equal((await client().post('/login', { email: 'ben@example.com', password: 'password1' })).status, 400);
+  assert.equal((await client().post('/login', { email: 'ben@example.com', password: 'brand new pass' })).status, 303);
+
+  await client().post('/forgot-password', { email: 'ann@example.com' });
+  run('UPDATE email_tokens SET expires_at = 1');
+  assert.equal((await client().post('/reset-password', { token: lastToken(), password: 'password9' })).status, 400, 'expired');
 });

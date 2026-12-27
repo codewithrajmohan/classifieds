@@ -9,7 +9,7 @@ if (get('SELECT 1 FROM users LIMIT 1')) {
 }
 const password = await hashPassword('demo1234');
 const ids = ['Maya', 'Daniel', 'Priya'].map((name) =>
-  Number(run('INSERT INTO users (name, email, password, created_at) VALUES (?,?,?,?)', name, `${name.toLowerCase()}@example.com`, password, Date.now() - 90 * 86400_000).lastInsertRowid));
+  Number(run('INSERT INTO users (name, email, password, verified_at, created_at) VALUES (?,?,?,?,?)', name, `${name.toLowerCase()}@example.com`, password, Date.now(), Date.now() - 90 * 86400_000).lastInsertRowid));
 
 // [owner, type, title, category, price, condition, location, description]
 const rows = [
