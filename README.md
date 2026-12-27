@@ -26,6 +26,7 @@ The sample accounts (`maya@example.com`, `daniel@example.com`, `priya@example.co
 | `SITE_URL` | `http://localhost:PORT` | Public address, used in emailed links, e.g. `https://example.com` |
 | `SMTP_URL` | none | Mail service login, e.g. `smtps://user:password@smtp.example.com:465`. Percent-encode special characters in the password. |
 | `MAIL_FROM` | none | Sender your mail service allows, e.g. `Haves & Wants <hello@example.com>` |
+| `CLIENT_IP_HEADER` | none | Header with the visitor's real IP, if the host doesn't use a single-proxy `X-Forwarded-For`. Only for headers the host always overwrites. |
 
 `SMTP_URL`, `SITE_URL` and `MAIL_FROM` are all needed on a live site. Without `SMTP_URL`, emails are printed in the terminal instead of sent; with `NODE_ENV=production` the app refuses to start without it. Keep `SMTP_URL` secret and out of git.
 
@@ -38,13 +39,13 @@ npm run admin -- make-admin someone@example.com
 npm run admin -- set-password someone@example.com 'a new password'
 ```
 
-Admins get a **Reports** page where they can dismiss reports or remove posts.
+Admins get an **Admin** page to handle reports, remove posts and download backups.
 
 ## Deploying
 
-Use a host with a persistent disk, point `DATA_DIR` at it, serve over HTTPS, and run one instance (SQLite and the rate limits are per machine). The proxy must pass on the original `Host` header.
+See [DEPLOY.md](DEPLOY.md) for step-by-step setup, admin access and backups.
 
-People must confirm their email before posting or messaging. Set your mail service's SPF and DKIM records so these emails don't land in spam.
+People must confirm their email before posting or messaging.
 
 Not included: email alerts for new messages, and payments.
 

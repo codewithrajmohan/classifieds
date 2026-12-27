@@ -68,7 +68,7 @@ export function layout({ user, title, body, path: here = '', q = '' }) {
     ${user
       ? html`${nav('/messages', 'Messages', user.unread > 0 && html` <b class="count" aria-label="${user.unread} unread">${user.unread}</b>`)}
         ${nav('/saved', 'Saved')}${nav('/my-posts', 'My posts')}
-        ${user.is_admin ? nav('/admin', 'Reports') : ''}
+        ${user.is_admin ? nav('/admin', 'Admin') : ''}
         <form method="post" action="/logout"><button class="link">Log out</button></form>`
       : html`${nav('/login', 'Log in')}${nav('/register', 'Sign up')}`}
     <a class="btn small" href="/post">${icon('plus')}Post</a>
@@ -317,13 +317,21 @@ export const thread = ({ conversation: c, messages, user }) => html`<section cla
   <form method="post" action="/messages/${c.id}" class="reply" id="reply"><label class="sr" for="body">Reply</label>
     <textarea id="body" name="body" rows="2" maxlength="2000" required placeholder="Write a reply"></textarea><button class="btn">Send</button></form></section>`;
 
-export const admin = ({ reports }) => html`<div class="results-head"><h1>Reports</h1></div>
+export const admin = ({ reports, ip, error }) => html`<div class="results-head"><h1>Admin</h1></div>
+  <h2 class="sub">Reports</h2>
   ${reports.length
     ? html`<ul class="rows">${reports.map((r) => html`<li><div><a class="row-title" href="/posts/${r.post_id}">${r.title}</a>
       <p>${r.reason}</p><span class="meta">Reported by ${r.reporter}, ${ago(r.created_at)}. Posted by ${r.owner}.</span></div>
       <form method="post" action="/admin/reports/${r.id}/dismiss"><button class="btn quiet small">Dismiss</button></form>
       <form method="post" action="/posts/${r.post_id}/delete" data-confirm="Remove this post for everyone?"><button class="btn danger small">Remove post</button></form></li>`)}</ul>`
-    : html`<div class="empty"><p>No open reports.</p></div>`}`;
+    : html`<div class="empty"><p>No open reports.</p></div>`}
+  <h2 class="sub">Backup</h2>
+  <form class="panel backup" method="post" action="/admin/backup" data-stay>
+    <p>Downloads all accounts, posts, messages and photos. Keep the file somewhere private.</p>
+    ${error && html`<p class="error box" role="alert">${error}</p>`}
+    ${field('password', 'Your password', html`<input id="password" type="password" name="password" required autocomplete="current-password">`, {})}
+    <button class="btn quiet">Download backup</button></form>
+  <p class="meta">The site sees your IP address as ${ip}. If that’s wrong, see “Make yourself admin” in DEPLOY.md.</p>`;
 
 export const errorPage = ({ status, message }) => html`<div class="empty"><h1>${status === 404 ? 'Page not found' : 'That didn’t work'}</h1>
   <p>${status === 404 ? 'It may have been removed, or the link is wrong.' : message}</p><a class="btn quiet" href="/">Browse posts</a></div>`;

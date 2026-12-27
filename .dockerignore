@@ -1,0 +1,10 @@
+.git
+.env*
+node_modules
+data
+test
+*.md
+Dockerfile
+compose.yaml
+Caddyfile
+render.yaml

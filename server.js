@@ -3,9 +3,10 @@ import { pathToFileURL } from 'node:url';
 import express from 'express';
 import multer from 'multer';
 import * as auth from './auth.js';
+import { backupName, writeBackup } from './backup.js';
 import { dropLinks, findLink, sendLink, useLink } from './account-emails.js';
 import { CATEGORIES, config, mailProblems } from './config.js';
-import { all, get, run, transaction, uploadDir } from './db.js';
+import { all, db, get, run, transaction, uploadDir } from './db.js';
 import * as posts from './posts.js';
 import * as views from './views.js';
 
@@ -27,6 +28,10 @@ app.use((req, res, next) => {
     'Referrer-Policy': 'same-origin',
   });
   next();
+});
+app.get('/healthz', (req, res) => {
+  get('SELECT 1');
+  res.set('Cache-Control', 'no-store').send('ok');
 });
 app.use('/uploads', express.static(uploadDir, { immutable: true, maxAge: '365d', index: false }));
 app.use(express.static(path.join(import.meta.dirname, 'public'), { index: false, maxAge: '1h' }));
@@ -298,12 +303,30 @@ app.post('/posts/:id/report', requireUser, rateLimit(20, 60), findPost, (req, re
   res.redirect(303, `/posts/${req.post.id}`);
 });
 
-app.get('/admin', requireAdmin, (req, res) => {
+const adminPage = (req, res) => {
   const reports = all(
     `SELECT r.*, p.title, o.name AS owner, u.name AS reporter FROM reports r JOIN posts p ON p.id = r.post_id
      JOIN users o ON o.id = p.user_id JOIN users u ON u.id = r.user_id WHERE r.resolved = 0 ORDER BY r.created_at LIMIT 200`,
   );
-  page(req, res, 'Reports', views.admin({ reports }));
+  page(req, res, 'Admin', views.admin({ reports, ip: auth.clientIp(req), error: req.backupError }));
+};
+app.get('/admin', requireAdmin, adminPage);
+// Asks for the password again, since the file holds everyone's private data.
+app.post('/admin/backup', requireAdmin, rateLimit(10, 15), async (req, res) => {
+  const { password } = get('SELECT password FROM users WHERE id = ?', req.user.id);
+  if (!(await auth.verifyPassword(String(req.body?.password ?? '').slice(0, 200), password))) {
+    req.backupError = 'That password is incorrect.';
+    return adminPage(req, res.status(400));
+  }
+  res.attachment(backupName()).type('application/gzip');
+  try {
+    await writeBackup(res);
+  } catch (err) {
+    console.error('Backup failed:', err.message);
+    if (res.headersSent) return res.destroy(); // shows up as a failed download
+    res.removeHeader('Content-Disposition');
+    throw err;
+  }
 });
 app.post('/admin/reports/:id/dismiss', requireAdmin, (req, res) => {
   run('UPDATE reports SET resolved = 1 WHERE id = ?', Number(req.params.id) || 0);
@@ -385,5 +408,18 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     console.error(problems.join('\n'));
     process.exit(1);
   }
-  app.listen(config.port, () => console.log(`${config.siteName} is running at http://localhost:${config.port}`));
+  const server = app.listen(config.port, (err) => {
+    if (err) throw err;
+    console.log(`${config.siteName} is running at http://localhost:${config.port}`);
+  });
+  // Let requests in progress finish when the host stops or replaces this copy.
+  const stop = () => {
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 8000).unref();
+  };
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
 }
