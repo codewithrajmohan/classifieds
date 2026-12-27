@@ -1,0 +1,22 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# Needs a paid plan: free services have no disk and block outgoing SMTP.
+services:
+  - type: web
+    name: classifieds
+    runtime: docker
+    plan: starter
+    healthCheckPath: /healthz
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 5 # can be increased later, never reduced
+    envVars:
+      - key: TRUST_PROXY
+        value: "1"
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      # Render asks for these when you create the Blueprint.
+      - key: SMTP_URL
+        sync: false
+      - key: MAIL_FROM
+        sync: false

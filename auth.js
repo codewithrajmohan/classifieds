@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isIP } from 'node:net';
 import { promisify } from 'node:util';
 import { config } from './config.js';
 import { get, run } from './db.js';
@@ -102,6 +103,11 @@ export function sameOrigin(req, res, next) {
   next(Object.assign(new Error('This form was submitted from another site.'), { status: 403 }));
 }
 
+export function clientIp(req) {
+  const value = config.clientIpHeader && req.get(config.clientIpHeader)?.trim();
+  return value && isIP(value) ? value : req.ip;
+}
+
 export function rateLimit(max, minutes) {
   const hits = new Map();
   setInterval(() => {
@@ -109,7 +115,7 @@ export function rateLimit(max, minutes) {
     for (const [key, h] of hits) if (h.reset < now) hits.delete(key);
   }, 60_000).unref();
   return (req, res, next) => {
-    const key = req.user ? `u${req.user.id}` : req.ip;
+    const key = req.user ? `u${req.user.id}` : clientIp(req);
     let h = hits.get(key);
     if (!h || h.reset < Date.now()) hits.set(key, (h = { n: 0, reset: Date.now() + minutes * 60_000 }));
     if (++h.n <= max) return next();

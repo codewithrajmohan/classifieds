@@ -3,6 +3,7 @@ document.addEventListener('submit', (e) => {
   const question = e.target.dataset.confirm;
   if (question && !confirm(question)) return e.preventDefault();
   // Prevent double posting; re-enabled when returning via the back button.
+  if ('stay' in e.target.dataset) return;
   setTimeout(() => e.target.querySelectorAll('button').forEach((b) => (b.disabled = true)));
 });
 addEventListener('pageshow', () => document.querySelectorAll('button:disabled').forEach((b) => (b.disabled = false)));

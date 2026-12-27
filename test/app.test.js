@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'classifieds-'));
@@ -196,4 +198,22 @@ test('password reset', async () => {
   await client().post('/forgot-password', { email: 'ann@example.com' });
   run('UPDATE email_tokens SET expires_at = 1');
   assert.equal((await client().post('/reset-password', { token: lastToken(), password: 'password9' })).status, 400, 'expired');
+});
+
+test('health check and admin backup', async () => {
+  assert.equal((await client().get('/healthz')).text, 'ok');
+  assert.equal((await ann.post('/admin/backup', { password: 'password1' })).status, 404);
+  assert.equal((await cat.post('/admin/backup', { password: 'wrong' })).status, 400);
+  const { backupName, writeBackup } = await import('../backup.js');
+  assert.match(backupName(), /^classifieds-[\d-]+\.tar\.gz$/);
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'restore-'));
+  await writeBackup(fs.createWriteStream(path.join(out, 'b.tar.gz')));
+  execFileSync('tar', ['-xzf', path.join(out, 'b.tar.gz'), '-C', out]);
+  const copy = new DatabaseSync(path.join(out, 'app.db'));
+  assert.equal(copy.prepare('SELECT COUNT(*) AS n FROM users').get().n, get('SELECT COUNT(*) AS n FROM users').n);
+  assert.equal(copy.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 0);
+  copy.close();
+  assert.ok(fs.existsSync(path.join(out, 'uploads')));
+  fs.rmSync(out, { recursive: true });
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('backup-')), []);
 });
